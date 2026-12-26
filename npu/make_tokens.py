@@ -30,12 +30,16 @@ if args.check:
     model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.float16).cuda().eval()
     chunks = torch.tensor(ids[: len(ids) // N_CTX * N_CTX]).view(-1, N_CTX)
     nll = count = 0
+    per_chunk = []  # 每段平均每个 token 的负对数似然，用来和 NPU 逐段对比
     with torch.no_grad():
-        for i in range(0, len(chunks), 4):
-            x = chunks[i : i + 4].cuda()
+        for i in range(0, len(chunks), 2):
+            x = chunks[i : i + 2].cuda()
             # 只算后半段：第 k 个位置的打分预测第 k+1 个 token
             logits = model(x).logits[:, N_CTX // 2 : -1].float()
             target = x[:, N_CTX // 2 + 1 :]
-            nll += torch.nn.functional.cross_entropy(logits.flatten(0, 1), target.flatten(), reduction="sum").item()
+            loss = torch.nn.functional.cross_entropy(logits.flatten(0, 1), target.flatten(), reduction="none")
+            nll += loss.sum().item()
+            per_chunk += loss.view(target.shape).mean(1).tolist()
             count += target.numel()
+    np.savetxt(Path(args.out).with_suffix(".fp16.txt"), per_chunk, fmt="%.4f")
     print(f"transformers FP16 困惑度 {np.exp(nll / count):.4f}（{count} 个位置）")

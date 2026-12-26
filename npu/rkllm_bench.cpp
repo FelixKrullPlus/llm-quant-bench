@@ -1,5 +1,5 @@
 // RK3588 NPU 上的测速和困惑度，用 Rockchip 的 RKLLM 运行库。
-// 编译（板子上）：g++ -O2 -std=c++17 rkllm_bench.cpp -o rkllm_bench -L. -lrkllmrt -Wl,-rpath,'$ORIGIN'
+// 编译（板子上）：g++ -O2 -std=c++17 rkllm_bench.cpp -pthread -o rkllm_bench -L. -lrkllmrt -Wl,-rpath,'$ORIGIN'
 // 用法：
 //   rkllm_bench speed 模型.rkllm 提示词长度 生成长度 次数
 //   rkllm_bench ppl   模型.rkllm tokens.bin 段数        段数 0 = 全部
@@ -11,6 +11,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "rkllm.h"
@@ -28,6 +29,7 @@ struct Run {
     int n_ctx = 0;
     double nll = 0; // 负对数似然之和
     int count = 0;
+    double score_ms = 0; // 上面这个和花了多久
     int logits_rows = 0; // 实际返回了多少个位置的打分
     bool error = false;
 };
@@ -61,11 +63,32 @@ int on_result(RKLLMResult *r, void *userdata, LLMCallState state) {
     if (run.tokens != nullptr && r->logits.logits != nullptr) {
         run.logits_rows += r->logits.num_tokens;
         // 和 llama-perplexity 一样：只算后半段，第 i 个位置预测第 i+1 个 token。
-        for (int i = run.n_ctx / 2; i + 1 < run.n_ctx && i < r->logits.num_tokens; i++) {
-            run.nll += neg_log_prob(r->logits.logits + size_t(i) * r->logits.vocab_size,
-                                    r->logits.vocab_size, run.tokens[i + 1]);
-            run.count++;
+        if (r->logits.num_tokens != run.n_ctx) { // 少一行就对不上位置，宁可报错
+            run.error = true;
+            return 0;
         }
+        const int first = run.n_ctx / 2, last = run.n_ctx - 1;
+        const int workers = 4;
+        std::vector<double> part(workers); // 每个线程只写自己的一格，不用加锁
+        std::vector<std::thread> pool;
+        for (int w = 0; w < workers; w++) {
+            pool.emplace_back([&, w] {
+                double sum = 0;
+                for (int i = first + w; i < last; i += workers) {
+                    sum += neg_log_prob(r->logits.logits + size_t(i) * r->logits.vocab_size,
+                                        r->logits.vocab_size, run.tokens[i + 1]);
+                }
+                part[w] = sum;
+            });
+        }
+        for (auto &t : pool) {
+            t.join();
+        }
+        for (double x : part) {
+            run.nll += x;
+        }
+        run.count += last - first;
+        run.score_ms += ms(run.times.back(), Clock::now());
     }
     return 0;
 }
@@ -95,6 +118,8 @@ public:
     Model &operator=(const Model &) = delete;
 
     Run run(std::vector<int32_t> &tokens, RKLLMInferMode mode) {
+        // 运行库会自动复用和上一次相同的前缀，复用的位置不返回打分，行号就会错位。所以每次都清空。
+        rkllm_clear_kv_cache(handle_, 0, nullptr, nullptr);
         Run state;
         state.n_ctx = tokens.size();
         if (mode == RKLLM_INFER_GET_LOGITS) {
@@ -164,8 +189,9 @@ int perplexity(const std::string &path, const std::string &file, int chunks) {
     chunks = chunks > 0 ? std::min(chunks, total) : total;
 
     Model model(path, n_ctx + 32, 1);
-    double nll = 0;
+    double nll = 0, score = 0;
     int count = 0;
+    auto begin = Clock::now();
     for (int c = 0; c < chunks; c++) {
         std::vector<int32_t> tokens(all.begin() + c * n_ctx, all.begin() + (c + 1) * n_ctx);
         Run r = model.run(tokens, RKLLM_INFER_GET_LOGITS);
@@ -174,11 +200,14 @@ int perplexity(const std::string &path, const std::string &file, int chunks) {
         }
         nll += r.nll;
         count += r.count;
-        if ((c + 1) % 20 == 0 || c + 1 == chunks) {
+        score += r.score_ms;
+        printf("段 %d %.4f\n", c, r.nll / r.count); // 这一段平均每个 token 的负对数似然，越大越差
+        if ((c + 1) % 10 == 0 || c + 1 == chunks) {
             printf("[%d/%d] 困惑度 %.4f\n", c + 1, chunks, std::exp(nll / count));
             fflush(stdout);
         }
     }
+    printf("每段 %.0f ms，其中统计困惑度 %.0f ms\n", ms(begin, Clock::now()) / chunks, score / chunks);
     return 0;
 }
 
