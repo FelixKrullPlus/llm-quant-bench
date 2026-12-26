@@ -1,0 +1,4 @@
+model,ngl,weights_MiB,prompt_tok_s,prompt_std,gen_tok_s,gen_std,peak_vram_MiB
+qwen2.5-1.5b-q4_k_m,99,935,6830.9,74.9,185.8,0.9,1386
+qwen2.5-1.5b-q4_k_m-imat,99,935,6825.2,68.2,184.5,2.4,1386
+qwen2.5-1.5b-q5_k_m,99,1067,6529.8,72.5,164.9,2.1,1518

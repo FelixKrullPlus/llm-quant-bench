@@ -1,0 +1,11 @@
+text,model,ppl,std_err
+wikitext2_test,f16,10.0366,0.06991
+wikitext2_test,q8_0,10.0506,0.06999
+wikitext2_test,q5_k_m,10.1695,0.07091
+wikitext2_test,q4_k_m-imat,10.3115,0.07232
+wikitext2_test,q4_k_m,10.5648,0.07462
+missing_semester,f16,6.9402,0.09565
+missing_semester,q8_0,6.9515,0.09582
+missing_semester,q5_k_m,7.0362,0.09738
+missing_semester,q4_k_m-imat,7.1138,0.09861
+missing_semester,q4_k_m,7.2191,0.10077
