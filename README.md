@@ -1,6 +1,6 @@
 # llm-quant-bench
 
-Qwen2.5-1.5B-Instruct 在不同量化精度、不同硬件上的精度、速度和内存对比。进行中：RTX 3060 和 RK3588 的 CPU 已测，RK3588 的 NPU 待测。
+Qwen2.5-1.5B-Instruct 在不同量化精度、不同硬件上的精度、速度和内存对比。RTX 3060、RK3588 的 CPU 和 NPU 都已测；NPU 的混合精度还在做。
 
 ## 结果：RTX 3060 笔记本版（6 GB）
 困惑度越低越好，括号里是比 FP16 高多少。
@@ -42,6 +42,35 @@ Q4_K_M 换线程数：
 - **不要用上全部 8 个核**：加上小核后生成反而慢 24%。
 - 内存峰值接近权重的两倍（FP16 除外）：llama.cpp 会把量化权重重新排列一份，方便 ARM 指令成批计算，而用 mmap 读进来的原文件也算在内。
 
+**上下文变长**（Q4_K_M，4 个大核）：
+
+| 已有的 token | 0 | 512 | 1024 | 2048 | 4096 |
+|---|---|---|---|---|---|
+| 生成（token/s） | 20.5 | 17.4 | 15.6 | 13.2 | 9.5 |
+
+4096 时每个 token 多花 56 ms，但多读的 KV Cache 只有 112 MiB，按带宽只要 5 ms，所以不是读 KV Cache 拖慢的。上下文 1024 时，多花的时间在 2 核上是 26.0 ms、4 核上是 15.9 ms，差 1.6 倍（纯计算应差 2 倍，纯读内存应差不多），说明主要是注意力的计算量，但不全是。
+
+## 结果：RK3588 的 NPU
+RKLLM 2.0.0，3 个 NPU 核，频率固定。提示词 128、生成 64，预热 1 次后跑 3 次取中位数。困惑度在板子上用 NPU 算，token 和切段方式与 llama.cpp 相同，括号里是比 FP16 高多少。
+
+| 精度 | 读提示词 | 生成 | 内存峰值 | 困惑度：课程文本 | 困惑度：wikitext-2 前 100 段 |
+|---|---|---|---|---|---|
+| FP16（电脑上算，对照） | — | — | — | 6.940 | 10.09 |
+| W8A8 | **567.8 token/s** | 16.0 token/s | 2143 MB | **7.116（+2.5%）** | 10.37（+2.7%） |
+| W4A16 + GRQ | 343.0 token/s | 22.3 token/s | 1546 MB | 8.192（+18%） | 12.51（+24%） |
+| W4A16 | 339.5 token/s | 22.7 token/s | 1546 MB | 11.128（+60%） | 16.38（+62%） |
+| W4A8 | 474.0 token/s | 22.7 token/s | 1523 MB | 11.978（+73%） | 17.74（+76%） |
+
+W 后面是权重的位数，A 后面是激活值（层与层之间传的数）的位数。[官方数据](https://github.com/airockchip/rknn-llm/blob/main/benchmark.md)同一模型 W8A8 是 612.59 和 17.49，W4A16 是 361.65 和 27.08：我们读提示词低 6%–8%，生成低 9%–17%，原因没查。
+
+- **NPU 读提示词是 CPU 的 6 倍，生成只快一点**（都用 8 bit 比：567.8 对 91.9，16.0 对 13.6）。生成受内存带宽限制，而 NPU 和 CPU 共用同一块内存：W8A8 每个 token 约读 1489 MiB，相当于 23.3 GiB/s，和 CPU 实测的 22.8 GiB/s 差不多。
+- **同样是 8 bit，W8A8 的损失（+2.5%）比 GGUF 的 Q8_0（+0.2%）大**：W8A8 连激活值也量化成 8 bit，而且校准时就定好 scale。
+- **NPU 的 4 bit 损失很大**：RK3588 的 4 bit 不支持分组，GGUF 的 Q4 是每 32 个权重一个 scale。这是推断，没有单独验证。
+- **GRQ 追回 60%–70% 的损失**，速度和大小不变，转换从 154 秒变成 434 秒。
+- **上下文变长时 NPU 更稳**：W8A8 从 128 到 2048 个 token，生成从 16.0 降到 14.7，只慢 8%。
+
+**在这块板子上怎么选**：提示词长（总结、问答）用 NPU 的 W8A8；提示词短、生成多，用 CPU 的 Q4_K_M + imatrix，生成更快，精度和 W8A8 相当，但会占满 4 个大核。
+
 ## 把 Q4 的精度追回来
 1. **问题**：Q4_K_M 比 FP16 的困惑度高 5.3%。
 2. **办法一，imatrix**：先用校准文本跑一遍 FP16 模型，统计哪些权重对输出影响大，量化时优先保住它们。文件大小和速度不变，追回约一半的差距。
@@ -61,4 +90,14 @@ LLAMA_BENCH=~/llama.cpp/build/bin/llama-bench python3 bench_speed.py speed.csv �
     --ngl 0 --threads 4 --cores 4-7 --prompt 128 --gen 32 --reps 3
 g++ -O3 -march=native -std=c++17 -pthread membw.cpp -o membw && taskset -c 4-7 ./membw 4
 ```
+NPU（转换在电脑上，Python 3.10 + rkllm-toolkit 2.0.0；运行在板子上）：
+```bash
+python npu/export_rkllm.py 模型目录 校准.json w4a16-grq.rkllm w4a16 grq --device cuda --float16   # 6 GB 显存够用
+python npu/make_tokens.py 模型目录 data/wikitext2_test.txt data/tokens/wikitext2.bin --check       # 和 transformers 核对
+npu/board_eval.sh 模型.rkllm                                                                      # 板子上：速度 + 困惑度
+```
+校准数据用官方的 `generate_data_quant.py`，22 条问答，和两份评测文本都无关。
+
+踩过的坑：RKLLM 会自动复用和上一次相同的提示词前缀，复用的位置不返回打分。算困惑度前必须清空 KV Cache，否则整段错位（wikitext 前 100 段会从 10.37 变成 16.12）。
+
 llama.cpp 版本：525dba5（2026-12-25），电脑用 CUDA 12.8 编译，板子用 GCC 11 编译。
