@@ -61,7 +61,7 @@ RKLLM 2.0.0，3 个 NPU 核，频率固定。提示词 128、生成 64，预热 
 | W4A16 | 339.5 token/s | 22.7 token/s | 1546 MB | 11.128（+60%） | 16.38（+62%） |
 | W4A8 | 474.0 token/s | 22.7 token/s | 1523 MB | 11.978（+73%） | 17.74（+76%） |
 
-W 后面是权重的位数，A 后面是激活值（层与层之间传的数）的位数。[官方数据](https://github.com/airockchip/rknn-llm/blob/main/benchmark.md)同一模型 W8A8 是 612.59 和 17.49，W4A16 是 361.65 和 27.08：我们读提示词低 6%–8%，生成低 9%–17%，原因没查。
+W 后面是权重的位数，A 后面是激活值（层与层之间传的数）的位数。[官方数据](https://github.com/airockchip/rknn-llm/blob/main/benchmark.md)同一模型 W8A8 是 612.59 和 17.49，W4A16 是 361.65 和 27.08：我们读提示词低 6%–8%，生成低 9%–17%。已排除：CPU 休眠、词向量放文件、上下文长度、CPU 核数（用 8 个核反而更慢）。可能是硬件不同（官方大核 2352 MHz，这块板子 2256 MHz），没有验证。
 
 - **NPU 读提示词是 CPU 的 6 倍，生成只快一点**（都用 8 bit 比：567.8 对 91.9，16.0 对 13.6）。生成受内存带宽限制，而 NPU 和 CPU 共用同一块内存：W8A8 每个 token 约读 1489 MiB，相当于 23.3 GiB/s，和 CPU 实测的 22.8 GiB/s 差不多。
 - **同样是 8 bit，W8A8 的损失（+2.5%）比 GGUF 的 Q8_0（+0.2%）大**：W8A8 连激活值也量化成 8 bit，而且校准时就定好 scale。
@@ -95,6 +95,10 @@ NPU（转换在电脑上，Python 3.10 + rkllm-toolkit 2.0.0；运行在板子�
 python npu/export_rkllm.py 模型目录 校准.json w4a16-grq.rkllm w4a16 grq --device cuda --float16   # 6 GB 显存够用
 python npu/make_tokens.py 模型目录 data/wikitext2_test.txt data/tokens/wikitext2.bin --check       # 和 transformers 核对
 npu/board_eval.sh 模型.rkllm                                                                      # 板子上：速度 + 困惑度
+```
+在板子上对话（边生成边显示，每轮打印首字延迟和速度；编译命令在 `npu/chat.cpp` 开头）：
+```bash
+ssh -t opi '~/llm-quant-bench/chat /dev/shm/模型.rkllm'
 ```
 校准数据用官方的 `generate_data_quant.py`，22 条问答，和两份评测文本都无关。
 
