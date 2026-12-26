@@ -1,6 +1,6 @@
-model,course_116_chunks,wikitext2_first_100_chunks
-fp16_reference,6.9402,10.0919
-w8a8,7.1160,10.3689
-w4a16-grq,8.1921,12.5075
-w4a16,11.1284,16.3763
-w4a8,11.9781,17.7417
+model,course_116_chunks,wikitext2_first_100_chunks,wikitext2_full
+fp16_reference,6.9402,10.0919,10.0366
+w8a8,7.1160,10.3689,10.3397
+w4a16-grq,8.1921,12.5075,
+w4a16,11.1284,16.3763,
+w4a8,11.9781,17.7417,
