@@ -2,6 +2,37 @@
 
 Qwen2.5-1.5B-Instruct 在不同量化精度、不同硬件上的精度、速度和内存对比。RTX 3060、RK3588 的 CPU 和 NPU 都已测。
 
+## 演示
+![在 RK3588 的 NPU 上对话](demo/chat_npu_w8a8.gif)
+
+W8A8 模型在 RK3588 的 NPU 上对话，原速播放，只跳过了加载模型的时间（[MP4](demo/chat_npu_w8a8.mp4)）。第二轮能接上第一轮，是因为保留了 KV Cache，只需要读新的提问。
+
+1.5B 的小模型会说错话：最后那段总结里，“每次仅需读取少量数据”和原文相反，原文说的是每个词都要重新读一遍全部权重。演示看的是速度，精度看下面的困惑度。
+
+## 我的判断
+1. **先看瓶颈，再选硬件和精度**。读提示词受算力限制，生成主要受内存带宽限制。所以在 RK3588 上，提示词长用 NPU 的 W8A8；提示词短、生成多用 CPU 的 Q4_K_M + imatrix，代价是占满 4 个大核。
+2. **内存有限时，多出来的位数先花在注意力上**。这和我实验前的猜想相反，见下面的实验。
+3. **程序没报错，不代表结果是对的**。NPU 的困惑度曾经从 10.37 变成 16.12：逐段比，100 段里只有 5 段坏；坏的那段不动，只换掉它前面的段，它就正常了。原因是自动复用 KV Cache，少返回了一行打分。现在每段之前清空缓存，并检查行数。
+
+### 实验：多出来的位数花在哪最划算
+- **猜想**（实验前写下）：花在 MLP 上更划算，因为 MLP 的参数更多。
+- **做法**：基准是 Q4_K_S + imatrix（891 MiB），每次只把一类权重升到 8 bit，其他不变。
+- **怎么比**：各方案多花的内存不同，所以比“每多花 100 MiB，困惑度降低多少”。
+- **怎样算猜错**（实验前写下）：注意力的这个指标比 MLP 高。
+
+基准的困惑度：wikitext-2 是 10.370，课程文本是 7.142。
+
+| 升到 8 bit 的权重 | 多花 | wikitext-2 困惑度 | 每 100 MiB 降低 | 课程文本困惑度 | 每 100 MiB 降低 |
+|---|---|---|---|---|---|
+| **注意力**（Q、K、V、output） | 73 MiB | 10.235 | **0.184** | 7.090 | **0.072** |
+| MLP 的 `down` | 179 MiB | 10.299 | 0.040 | 7.090 | 0.029 |
+| MLP 的 `up` | 184 MiB | 10.299 | 0.038 | 7.098 | 0.024 |
+| MLP 的 `gate` | 184 MiB | 10.334 | 0.020 | 7.105 | 0.020 |
+
+**结论：猜错了**。注意力的性价比是最好的 MLP 矩阵（`down`）的 4.6 倍（wikitext-2）和 2.4 倍（课程文本）。MLP 的参数多，升级要花的内存也更多。
+
+**局限**：只测了这一个模型和两份文本，也没有测速度；为什么注意力更敏感，这个实验没有回答。
+
 ## 结果：RTX 3060 笔记本版（6 GB）
 困惑度越低越好，括号里是比 FP16 高多少。
 
@@ -87,6 +118,10 @@ W 后面是权重的位数，A 后面是激活值（层与层之间传的数）�
 python bench_speed.py results/speed_3060.csv ~/models/gguf/*.gguf   # 测速时不要跑别的任务
 ./eval_ppl.sh 模型.gguf                                             # 默认 data/wikitext2_test.txt，换文本用 TEXT=文件
 ```
+多出来的位数花在哪的实验（需要 FP16 的 GGUF 和 `imatrix.gguf`，会生成 5 个模型）：
+```bash
+GGUF=~/models/gguf ./layer_exp.sh 输出目录 > results/layer_exp_3060.csv
+```
 板子（先固定频率）：
 ```bash
 LLAMA_BENCH=~/llama.cpp/build/bin/llama-bench python3 bench_speed.py speed.csv 模型.gguf \
@@ -102,6 +137,10 @@ npu/board_eval.sh 模型.rkllm                                                  
 在板子上对话（边生成边显示，每轮打印首字延迟和速度；编译命令在 `npu/chat.cpp` 开头）：
 ```bash
 ssh -t opi '~/llm-quant-bench/chat /dev/shm/模型.rkllm'
+```
+录演示（在电脑上运行，SSH 别名是 `opi`）：
+```bash
+python demo/record_demo.py session.json && python demo/render_demo.py session.json demo/chat_npu_w8a8 "$(which ffmpeg)"
 ```
 校准数据用官方的 `generate_data_quant.py`，22 条问答，和两份评测文本都无关。
 
