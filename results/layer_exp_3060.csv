@@ -1,0 +1,11 @@
+text,model,size_MiB,ppl
+wikitext2_test,base,891.08,10.3699
+wikitext2_test,attn,964.39,10.2352
+wikitext2_test,down,1069.90,10.2988
+wikitext2_test,up,1074.83,10.2992
+wikitext2_test,gate,1074.83,10.3336
+missing_semester,base,891.08,7.1420
+missing_semester,attn,964.39,7.0895
+missing_semester,down,1069.90,7.0896
+missing_semester,up,1074.83,7.0978
+missing_semester,gate,1074.83,7.1053
