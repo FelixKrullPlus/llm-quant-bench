@@ -1,0 +1,17 @@
+round,case,known_GiB_s,dmc_load_percent,load_stat
+1,cpu_membw_1core,15.5,43,max
+1,cpu_membw_4core,23.5,66,max
+1,npu_1core,10.08,28,median
+1,npu_3core,29.87,83,median
+1,rkllm_w8a8_generate,,68,median
+2,cpu_membw_1core,15.4,43,max
+2,cpu_membw_4core,23.4,65,max
+2,npu_1core,10.09,28,median
+2,npu_3core,29.74,83,median
+2,rkllm_w8a8_generate,,67,median
+3,cpu_membw_1core,15.4,43,max
+3,cpu_membw_4core,23.2,64,max
+3,npu_1core,10.09,28,median
+3,npu_3core,29.75,83,median
+3,rkllm_w8a8_generate,,67,median
+1,npu_3core_and_cpu_membw_4core,,80,median
