@@ -3,6 +3,8 @@
 // 用法：
 //   rkllm_bench speed 模型.rkllm 提示词长度 生成长度 次数
 //   rkllm_bench ppl   模型.rkllm tokens.bin 段数        段数 0 = 全部
+//   rkllm_bench timeline 模型.rkllm 生成长度 次数 提示词长度...   每个 token 到达的时间，输出 CSV
+//   rkllm_bench sustain  模型.rkllm 提示词长度 生成长度 秒数   连续跑，每轮输出一行速度
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -176,6 +178,51 @@ int speed(const std::string &path, int n_prompt, int n_gen, int reps) {
     return 0;
 }
 
+std::vector<int32_t> random_tokens(int n, int k) { // 和 speed 用同一个公式，每次不同
+    std::vector<int32_t> tokens(n);
+    for (int i = 0; i < n; i++) {
+        tokens[i] = 1000 + (i * 7919LL + k * 104729LL) % 100000;
+    }
+    return tokens;
+}
+
+// 第 i 个 token 是从提问开始算起，第几毫秒出来的。跑一次就能知道生成任意长度要多久。
+int timeline(const std::string &path, int n_gen, int reps, const std::vector<int> &prompts) {
+    Model model(path, *std::max_element(prompts.begin(), prompts.end()) + n_gen + 32, n_gen);
+    for (int j = 0; j <= reps * int(prompts.size()); j++) { // 第 0 次是预热，不输出
+        const int k = j == 0 ? 0 : (j - 1) / prompts.size() + 1; // 第几次：每次把所有长度各跑一遍
+        const int n_prompt = prompts[j == 0 ? 0 : (j - 1) % prompts.size()];
+        std::vector<int32_t> tokens = random_tokens(n_prompt, k);
+        auto t0 = Clock::now();
+        Run r = model.run(tokens, RKLLM_INFER_GENERATE);
+        if (int(r.times.size()) != n_gen) {
+            throw std::runtime_error("生成的 token 数不对：" + std::to_string(r.times.size()));
+        }
+        for (int i = 0; k > 0 && i < n_gen; i++) {
+            printf("%d,%d,%d,%.2f\n", n_prompt, k, i + 1, ms(t0, r.times[i]));
+        }
+        fflush(stdout);
+    }
+    return 0;
+}
+
+int sustain(const std::string &path, int n_prompt, int n_gen, int seconds) {
+    Model model(path, n_prompt + n_gen + 32, n_gen);
+    auto begin = Clock::now();
+    for (int k = 0; ms(begin, Clock::now()) < seconds * 1000.0; k++) {
+        std::vector<int32_t> tokens = random_tokens(n_prompt, k);
+        auto t0 = Clock::now();
+        Run r = model.run(tokens, RKLLM_INFER_GENERATE);
+        if (int(r.times.size()) != n_gen) {
+            throw std::runtime_error("生成的 token 数不对：" + std::to_string(r.times.size()));
+        }
+        printf("%.1f,%.1f,%.2f\n", ms(begin, Clock::now()) / 1000, n_prompt * 1000 / ms(t0, r.times.front()),
+               (n_gen - 1) * 1000 / ms(r.times.front(), r.times.back()));
+        fflush(stdout);
+    }
+    return 0;
+}
+
 int perplexity(const std::string &path, const std::string &file, int chunks) {
     const int n_ctx = 512;
     std::ifstream f(file, std::ios::binary | std::ios::ate);
@@ -219,8 +266,20 @@ int main(int argc, char **argv) try {
     if (mode == "ppl" && argc == 5) {
         return perplexity(argv[2], argv[3], std::stoi(argv[4]));
     }
+    if (mode == "timeline" && argc >= 6) {
+        std::vector<int> prompts;
+        for (int i = 5; i < argc; i++) {
+            prompts.push_back(std::stoi(argv[i]));
+        }
+        return timeline(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), prompts);
+    }
+    if (mode == "sustain" && argc == 6) {
+        return sustain(argv[2], std::stoi(argv[3]), std::stoi(argv[4]), std::stoi(argv[5]));
+    }
     std::cerr << "用法：rkllm_bench speed 模型 提示词长度 生成长度 次数\n"
-                 "      rkllm_bench ppl 模型 tokens.bin 段数\n";
+                 "      rkllm_bench ppl 模型 tokens.bin 段数\n"
+                 "      rkllm_bench timeline 模型 生成长度 次数 提示词长度...\n"
+                 "      rkllm_bench sustain 模型 提示词长度 生成长度 秒数\n";
     return 1;
 } catch (const std::exception &e) {
     std::cerr << "出错：" << e.what() << "\n";
