@@ -61,7 +61,8 @@ struct Call { // 一次 rkllm_run 的结果
 int on_result(RKLLMResult *r, void *userdata, LLMCallState state) {
     Call &call = *static_cast<Call *>(userdata);
     if (state == RKLLM_RUN_ERROR) call.error = true;
-    if (state != RKLLM_RUN_NORMAL || r == nullptr) return 0;
+    // WAITING：选出的词只是半个汉字，文字还不完整，但 token 和打分都有效。只认 NORMAL 会漏数中文词，核对时还会报“返回 0 行”
+    if ((state != RKLLM_RUN_NORMAL && state != RKLLM_RUN_WAITING) || r == nullptr) return 0;
     if (r->logits.logits == nullptr) {
         call.tokens.push_back(r->token_id);
         call.times.push_back(Clock::now());

@@ -38,7 +38,8 @@ struct Run {
 int on_result(RKLLMResult *r, void *userdata, LLMCallState state) {
     Run &run = *static_cast<Run *>(userdata);
     if (state == RKLLM_RUN_ERROR) run.error = true;
-    if (state != RKLLM_RUN_NORMAL || r == nullptr) return 0;
+    // WAITING：选出的词只是半个汉字，文字还不完整，但 token 和打分都有效。只认 NORMAL 会漏数中文词，核对时还会报“返回 0 行”
+    if ((state != RKLLM_RUN_NORMAL && state != RKLLM_RUN_WAITING) || r == nullptr) return 0;
     if (r->logits.logits == nullptr) {
         run.tokens.push_back(r->token_id);
         run.times.push_back(Clock::now());
