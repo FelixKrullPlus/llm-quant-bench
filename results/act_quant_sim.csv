@@ -1,0 +1,13 @@
+text,weight_group,activation_group,ppl,increase_pct
+course,none,none,6.9394,0.00
+wikitext2,none,none,10.0919,0.00
+course,whole,none,6.9443,0.07
+wikitext2,whole,none,10.1225,0.30
+course,none,whole,7.1608,3.19
+wikitext2,none,whole,10.4077,3.13
+course,whole,whole,7.1557,3.12
+wikitext2,whole,whole,10.4719,3.76
+course,whole,g32,6.9533,0.20
+wikitext2,whole,g32,10.1384,0.46
+course,g32,g32,6.9498,0.15
+wikitext2,g32,g32,10.1119,0.20
